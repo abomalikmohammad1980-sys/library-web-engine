@@ -40,7 +40,17 @@ export async function buildReaderChild(dir,builder){
  const proof=JSON.parse(await fs.readFile(path.join(dir,'proof.json'),'utf8'))
  const {buildReaderPagePack}=await import(pathToFileURL(builder));const read=async name=>new Uint8Array(await fs.readFile(path.join(dir,name)))
  const mapBytes=await read('map.bin');assertReaderImageBoundsBinding(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(mapBytes)),proof)
- const result=await buildReaderPagePack(await read('source.bin'),await read('pdf.bin'),mapBytes,proof)
+ const source=await read('source.bin'),pdf=await read('pdf.bin')
+ let result
+ try{result=await buildReaderPagePack(source,pdf,mapBytes,proof)}
+ catch(error){
+  // Use the independently pinned Word split-line compiler only for its own predecessor.
+  if(error.message!=='native_word_raw_line_gap'||sha(await fs.readFile(builder))!=='67227dea3374433d1b5ed450dc2f8f16ca0412f1e1794c8b24539f0fbffb3d37')throw error
+  const fixed=path.join(path.dirname(builder),'262db25358b22674b8d04456a710708c8b60e9516a70a66c723bfd55bad0afef.mjs')
+  if(sha(await fs.readFile(fixed))!=='262db25358b22674b8d04456a710708c8b60e9516a70a66c723bfd55bad0afef')throw Error('reader_compiler_integrity')
+  const repair=await import(pathToFileURL(fixed))
+  result=await repair.buildReaderPagePack(source,pdf,mapBytes,proof)
+ }
  if(result.manifest.packBytes!==result.pack.length||sha(result.pack)!==result.manifest.packSha256)throw Error('reader_pack_integrity')
  for(const part of [...result.manifest.pages,...Object.values(result.manifest.assets)])if(sha(result.pack.subarray(part.offset,part.offset+part.length))!==part.sha256)throw Error('reader_page_integrity')
  await fs.writeFile(path.join(dir,'pages.bin'),result.pack);await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify(result.manifest))
