@@ -35,10 +35,19 @@ export function ingestionRuntimeConfig(env){
  if(extractionProfile!==undefined){if(![PDF_BOOKMARK_SOURCE64_V1,PDF_TEXT_AND_BOOKMARKS_V1].includes(extractionProfile))throw Error('ingestion_pdf_profile_invalid');try{assertPublicPdfSourceProfileGateV1(env,extractionProfile)}catch{throw Error('ingestion_pdf_profile_invalid')}}
  return {token:env.PUBLIC_BOOK_INDEX_RUNNER_TOKEN,origin,...(target?{target}:{}),...(extractionProfile===undefined?{}:{extractionProfile})}
 }
-export function ingestionGateway(config,fetcher=fetch){
+// Retry only operations safe to repeat for the same publication and lease.
+// A lost claim or final acknowledgement must be reconciled by the queue.
+const replayable=new Set(['pair-check','pair-read','pair-progress'])
+const transientPairFailure=(op,error)=>{
+ const prefix='gateway_'+op+'_'
+ const code=error?.message
+ return typeof code==='string'&&code.startsWith(prefix)&&
+  /^(?:transport_failed|transport_timeout|(?:408|429|500|502|503|504|520|522|524)_[a-z_]+)$/.test(code.slice(prefix.length))
+}
+export function ingestionGateway(config,fetcher=fetch,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
  const origin=config.origin??'https://khzanah.com'
  if(!ORIGINS.has(origin))throw Error('ingestion_origin_forbidden')
- return async(input,binary=false)=>{
+ const attempt=async(input,binary=false)=>{
   const op=gatewayOps.has(input.op)?input.op:'unknown'
   if(input.extractionProfile!==undefined&&(![PDF_BOOKMARK_SOURCE64_V1,PDF_TEXT_AND_BOOKMARKS_V1].includes(input.extractionProfile)||input.extractionProfile!==config.extractionProfile||!['source','complete'].includes(op)))throw Error('ingestion_pdf_profile_invalid')
   let response
@@ -51,10 +60,25 @@ export function ingestionGateway(config,fetcher=fetch){
   }
   const responseLimit=op==='pair-read'?(input.kind==='pdf'?268435456:100663296):op==='map'?WORD_MAP_MAX_BYTES_V1:op==='source'?64*1024*1024:20*1024*1024
   const reader=response.body.getReader(),chunks=[];let size=0
-  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>responseLimit)throw Error('ingestion_response_bound');chunks.push(value)}}finally{await reader.cancel().catch(()=>{})}
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>responseLimit)throw Error('ingestion_response_bound');chunks.push(value)}}catch(error){
+   if(!replayable.has(op)||error?.message==='ingestion_response_bound')throw error
+   throw Error(`gateway_${op}_transport_failed`)
+  }finally{await reader.cancel().catch(()=>{})}
   const bytes=Buffer.concat(chunks,size)
   if(binary)return {bytes,sourceSha256:response.headers.get('X-Source-Sha256')}
   try{return JSON.parse(bytes.toString('utf8'))}catch{throw Error(`gateway_${op}_invalid_response`)}
+ }
+ return async(input,binary=false)=>{
+  const op=input.op
+  if(!replayable.has(op))return attempt(input,binary)
+  const frozen=structuredClone(input)
+  for(let retry=0;;retry++){
+   try{return await attempt(frozen,binary)}
+   catch(error){
+    if(retry>=2||!transientPairFailure(op,error))throw error
+    await sleep((error.message.includes('_429_')?5000:700)*(retry+1))
+   }
+  }
  }
 }
 export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now=()=>Math.floor(Date.now()/1000),extract=extractPublicBookBounded,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),target,onReady,extractionProfile,pairOptions=process.env.PUBLIC_READER_PAIRS_113==='true'?{}:null}){

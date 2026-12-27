@@ -2,17 +2,30 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {readFileSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
 import {extractPublicBookBounded} from './public-book-index-executor.mjs'
 import {extractFromDocx} from '../packages/ooxml-model/dist/index.js'
 const modelRequire=createRequire(new URL('../packages/ooxml-model/package.json',import.meta.url))
 const {zipSync,strToU8}=modelRequire('fflate')
 
-test('all four jobs install the reviewed server modules before starting ingestion',async()=>{
+test('workflows using this runtime install the reviewed server modules before starting ingestion',async()=>{
  const {restore}=await import('./public-book-index-runtime/restore.mjs')
  await restore({checkOnly:true})
- for(const [suffix,count] of [['',2],['-targeted',1],['-production',1]]){
-  const job=readFileSync(new URL('../.github/workflows/public-book-ingestion'+suffix+'.yml',import.meta.url),'utf8')
+ // The published wrapper installs this nested runtime for production only.
+ // The standalone source tree owns all four jobs.
+ const nested=new URL('../',import.meta.url).pathname.endsWith('/tools/paired-index112/')
+ const dir=new URL(nested?'../../../.github/workflows/':'../.github/workflows/',import.meta.url)
+ const jobs=[['',2],['-targeted',1],['-production',1]]
+ if(nested){
+  const users=readdirSync(dir).filter(name=>/\.ya?ml$/.test(name)&&/^\s*working-directory:\s*tools\/paired-index112\s*$/m.test(readFileSync(new URL(name,dir),'utf8')))
+  assert.deepEqual(users,['public-book-ingestion-production.yml'])
+ }
+ for(const [suffix,count] of jobs){
+  const job=readFileSync(new URL('public-book-ingestion'+suffix+'.yml',dir),'utf8')
+  if(nested&&suffix!=='-production'){
+   assert.ok(!job.includes('tools/paired-index112'))
+   continue
+  }
   const cmd='node tools/public-book-index-runtime/restore.mjs'
   assert.equal(job.split(cmd).length-1,count,suffix)
   assert.ok(job.lastIndexOf(cmd)<job.indexOf('node tools/public-book-index-runner.mjs'))
