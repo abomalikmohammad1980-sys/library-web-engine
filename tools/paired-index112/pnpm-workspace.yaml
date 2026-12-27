@@ -1,0 +1,6 @@
+packages:
+  - "packages/*"
+  - "app"
+overrides:
+  mdb-reader>fast-xml-parser: 5.11.2
+  source-map-js: 1.2.2

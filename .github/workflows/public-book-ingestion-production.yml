@@ -19,7 +19,10 @@ jobs:
   extract:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.BOOK_INDEX_PRODUCTION_ACTIONS_ENABLED == 'true' && vars.PUBLIC_BOOK_PRODUCTION_INGESTION_ACCEPTED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tools/paired-index112
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -38,15 +41,9 @@ jobs:
       - name: Build parser and restore reviewed helper closure
         run: |
           pnpm --filter @engine/ooxml-model build
-          mkdir -p alpha-publish/functions/api
-          cp deployment/cloudflare/functions/api/_public-book-index-jobs.js alpha-publish/functions/api/
-          cp deployment/cloudflare/functions/api/_word-upload-safety.js alpha-publish/functions/api/
-          cp deployment/cloudflare/functions/api/_public-book-pdf-policy.js alpha-publish/functions/api/
-          cp deployment/cloudflare/functions/api/_public-book-pdf-preparation-v1.js alpha-publish/functions/api/
-          cp deployment/cloudflare/functions/api/_public-book-search.js alpha-publish/functions/api/
-          cp deployment/cloudflare/functions/api/_public-book-event-outbox.js alpha-publish/functions/api/
+          node tools/public-book-index-runtime/restore.mjs
       - name: Verify shared Word gate and actual extraction worker
-        run: node --test tools/word-upload-safety.test.mjs tools/public-book-word-size.test.mjs
+        run: node --test tools/word-upload-safety.test.mjs tools/public-book-word-size.test.mjs tools/reader-ordered113.test.mjs tools/public-book-index-facts113.test.mjs
       - name: Extract exactly one current public book through restricted gateway
         env:
           PUBLIC_BOOK_INGESTION_ENABLED: 'true'
@@ -57,3 +54,34 @@ jobs:
           PUBLIC_BOOK_TARGET_VERSION: ${{ inputs.content_version }}
           PUBLIC_BOOK_INDEX_MAX_JOBS: '1'
         run: node tools/public-book-index-runner.mjs
+      - name: Check for an outstanding companion after search indexing
+        id: pair113
+        if: vars.PUBLIC_READER_PAIRS_113 == 'true'
+        env:
+          PUBLIC_BOOK_INGESTION_ENABLED: 'true'
+          PUBLIC_BOOK_INGESTION_ACCEPTED: ${{ vars.PUBLIC_BOOK_PRODUCTION_INGESTION_ACCEPTED }}
+          PUBLIC_BOOK_INDEX_RUNNER_TOKEN: ${{ secrets.PUBLIC_BOOK_INDEX_PRODUCTION_RUNNER_TOKEN }}
+          PUBLIC_BOOK_INDEX_GATEWAY_ORIGIN: https://khzanah.com
+          PUBLIC_BOOK_TARGET_ID: ${{ inputs.book_id }}
+          PUBLIC_BOOK_TARGET_VERSION: ${{ inputs.content_version }}
+          PUBLIC_BOOK_INDEX_MAX_JOBS: '1'
+        run: node tools/reader-pair-after-index113.mjs check
+      - name: Prepare local Arabic page matching for the optional paired reader
+        if: steps.pair113.outputs.needed == 'true'
+        run: |
+          python -m venv "$RUNNER_TEMP/edition-env"
+          "$RUNNER_TEMP/edition-env/bin/python" -m pip install waraqa==0.1.2 pymupdf numpy opencv-python-headless Pillow
+          "$RUNNER_TEMP/edition-env/bin/python" -I -c "import cv2, numpy, pymupdf; from PIL import Image; from waraqa.ocr import Waraqa"
+          echo "KH_PAIR_PYTHON=$RUNNER_TEMP/edition-env/bin/python" >> "$GITHUB_ENV"
+      - name: Match public page anchors
+        if: steps.pair113.outputs.needed == 'true'
+        env:
+          PUBLIC_BOOK_INGESTION_ENABLED: 'true'
+          PUBLIC_BOOK_INGESTION_ACCEPTED: ${{ vars.PUBLIC_BOOK_PRODUCTION_INGESTION_ACCEPTED }}
+          PUBLIC_BOOK_INDEX_RUNNER_TOKEN: ${{ secrets.PUBLIC_BOOK_INDEX_PRODUCTION_RUNNER_TOKEN }}
+          PUBLIC_BOOK_INDEX_GATEWAY_ORIGIN: https://khzanah.com
+          PUBLIC_BOOK_TARGET_ID: ${{ inputs.book_id }}
+          PUBLIC_BOOK_TARGET_VERSION: ${{ inputs.content_version }}
+          PUBLIC_BOOK_INDEX_MAX_JOBS: '1'
+        run: node tools/reader-pair-after-index113.mjs match
+

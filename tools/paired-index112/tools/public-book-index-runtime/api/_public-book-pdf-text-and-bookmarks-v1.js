@@ -1,0 +1,19 @@
+export const PDF_TEXT_AND_BOOKMARKS_PROFILE_V1='pdf-text-and-bookmarks/1';
+export const PDF_TEXT_AND_BOOKMARKS_ARTIFACT_CONTRACT_V2='public-book-index/2';
+export function assertPdfTextAndBookmarksEnabledV1(env,profile){if(profile!==PDF_TEXT_AND_BOOKMARKS_PROFILE_V1||env?.PUBLIC_BOOK_PDF_TEXT_AND_BOOKMARKS_V1_ENABLED!=='true')throw Error('pdf_text_and_bookmarks_closed')}
+const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
+export async function validatePdfTextAndBookmarksExtractionV1(value,{env,profile,sourceSha256}={}){
+ assertPdfTextAndBookmarksEnabledV1(env,profile);
+ if(!/^[a-f0-9]{64}$/.test(sourceSha256??'')||!value||value.contract!==profile||value.coverageMode!=='text-and-headings'||value.sourceSha256!==sourceSha256||value.complete!==true||typeof value.parserVersion!=='string'||!/^pdfjs-[0-9.]+\/pdf-text-bookmarks-v1$/.test(value.parserVersion)||!Array.isArray(value.rows)||value.rows.length<1||value.rows.length>100000||!Array.isArray(value.headings)||value.headings.length>100000||new TextEncoder().encode(JSON.stringify(value)).length>16777216)throw Error('invalid_pdf_text_extraction');
+ const c=value.coverage,p=value.projection,cls=value.pdfClassification,n=value.rows.length;
+ if(!c||c.allPhysicalPagesProjected!==true||c.pageCount!==n||c.ocrPerformed!==false||c.footnotesClassified!==false||c.printedQuotesVerified!==false||c.fullVisibleTextCoverage!==false||!Array.isArray(c.lowTextPageIndices)||!p||p.contract!=='khizana-pdf-logical-page-text-projection-manifest/1'||p.sourceSha256!==sourceSha256||p.parserVersion!==value.parserVersion||p.pages!==n||p.allPagesProjected!==true||p.ocrPerformed!==false||p.footnotesClassified!==false||p.printedQuotesVerified!==false||!cls||cls.contract!=='pdf-source-classification/1'||cls.sourceSha256!==sourceSha256||cls.parserVersion!==value.parserVersion||cls.pageCount!==n)throw Error('invalid_pdf_text_coverage');
+ const low=[],rows=[];
+ for(let i=0;i<n;i++){const r=value.rows[i];if(!r||r.pageIndex!==i||r.pageNumber!==i+1||r.volumeIndex!==0||r.sourceSha256!==sourceSha256||typeof r.text!=='string'||new TextEncoder().encode(r.text).length>480000||r.offsetUnit!=='utf16'||r.readingOrder!=='pdfjs-content-item-order'||!Array.isArray(r.runs)||r.runs.length>100000||await sha(r.text)!==r.textSha256)throw Error('invalid_pdf_text_page');
+  let previousEnd=0;for(const run of r.runs){if(!run||!Number.isSafeInteger(run.start)||!Number.isSafeInteger(run.end)||run.start<previousEnd||run.end<run.start||run.end>r.text.length||!Array.isArray(run.transform)||run.transform.length!==6||!run.transform.every(Number.isFinite))throw Error('invalid_pdf_text_run');previousEnd=run.end}
+  if(Array.from(r.text.replace(/\s/gu,'')).length<20)low.push(i);
+  rows.push({text:r.text,pageIndex:i,pageNumber:i+1,volumeIndex:0,sourceSha256,textSha256:r.textSha256,runs:r.runs.map(x=>({start:x.start,end:x.end,transform:[...x.transform]})),offsetUnit:r.offsetUnit,readingOrder:r.readingOrder});
+ }
+ const scanned=low.length*5>=n*4;if(JSON.stringify(low)!==JSON.stringify(c.lowTextPageIndices)||cls.lowTextPages!==low.length||p.lowTextPages!==low.length||cls.kind!==(scanned?'scanned':'text')||cls.ocrPending!==scanned)throw Error('invalid_pdf_text_classification');
+ const headings=value.headings.map(h=>{if(!h||typeof h.value!=='string'||!h.value.trim()||h.value.length>1000000||!Number.isSafeInteger(h.pageIndex)||h.pageIndex<0||h.pageIndex>=n)throw Error('invalid_pdf_text_heading');return{value:h.value,pageIndex:h.pageIndex}});
+ return{contract:profile,coverageMode:value.coverageMode,sourceSha256,parserVersion:value.parserVersion,rows,headings,projection:{...p},pdfClassification:{...cls},coverage:{...c,lowTextPageIndices:[...low]},complete:true};
+}
