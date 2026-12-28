@@ -1,13 +1,10 @@
-import {parseEpub} from '../app/src/epub_import.ts'
+import {openEpub} from '../app/src/epub_import.ts'
 import {createRequire} from 'node:module'
-const {unzipSync}=createRequire(new URL('../app/package.json',import.meta.url))('fflate')
 
 /** Shared reader parser, with native EPUB2 NCX / EPUB3 navigation only.
  * Reader EPUB pages are chapters, so pageIndex is the real chapter position. */
 export function extractPublicEpub(bytes){
- let expanded=0,count=0
- const files=unzipSync(bytes,{filter(entry){if(++count>10000||(expanded+=entry.originalSize)>32*1024*1024)throw Error('epub_archive_bound');return true}})
- const parsed=parseEpub(bytes,'source.epub')
+ const {parsed,files}=openEpub(bytes,'source.epub','index')
  const rows=parsed.chapters.map((chapter,pageIndex)=>({text:chapter.text,pageIndex,volumeIndex:0}))
  let headings=parsed.toc.map(entry=>({value:entry.title,pageIndex:entry.chapterIndex,volumeIndex:0}))
  const decoder=new TextDecoder('utf-8',{fatal:true})
