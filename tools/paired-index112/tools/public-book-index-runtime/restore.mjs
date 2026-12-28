@@ -29,6 +29,5 @@ export async function restore({checkOnly=false}={}){
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  await restore({checkOnly:process.argv.includes('--check')})
  // Resolve the complete path before requesting a book or acquiring a lease.
- await Promise.all([import('../public-book-index-runner.mjs'),import('../reader-pair-after-index113.mjs')])
+ await Promise.all([import('../public-book-index-runner.mjs'),import('../reader-pair-after-index113.mjs'),import('../public-book-index-epub.mjs')])
 }
-

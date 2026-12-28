@@ -3,7 +3,7 @@ export const PDF_TEXT_AND_BOOKMARKS_V1='pdf-text-and-bookmarks/1';
 export const PDF_BOOKMARK_SOURCE64_V1='khizana-pdf-bookmark-source64/1';
 export function publicBookSourceLimitV1(mime,profile){
  const type=String(mime).split(';',1)[0].trim().toLowerCase();
- if(profile===undefined)return 20*1024*1024;
+ if(profile===undefined)return (type==='application/epub+zip'?50:20)*1024*1024;
  if(![PDF_TEXT_PREPARATION_V1,PDF_BOOKMARK_SOURCE64_V1,PDF_TEXT_AND_BOOKMARKS_V1].includes(profile)||type!=='application/pdf')throw Error('pdf_preparation_profile');
  return 64*1024*1024;
 }

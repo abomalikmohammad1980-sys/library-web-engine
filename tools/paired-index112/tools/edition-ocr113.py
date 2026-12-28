@@ -187,9 +187,68 @@ def cover_probe(docx,scan,out):
  except (ParseError,BadZipFile,OSError,KeyError,ValueError,TypeError,RuntimeError,AttributeError,ZeroDivisionError,IndexError):matched=False
  with open(out,'x',encoding='ascii')as f:json.dump(matched,f)
 
+def epub_images113(source,scan,requested,out):
+ """Compare full-page illustrations only. Never extract or follow EPUB paths."""
+ from zipfile import ZipFile
+ from PIL import Image
+ from io import BytesIO
+ with open(requested,'r',encoding='utf8') as f:request=json.load(f)
+ matched=[]
+ with ZipFile(source) as z,pdf.open(scan,filetype='pdf') as book:
+  entries=z.infolist()
+  if (book.is_pdf and not book.needs_pass and len(book)==request['count']
+      and len(entries)<=10000 and len({i.filename for i in entries})==len(entries)
+      and sum(i.file_size for i in entries)<=120*1024*1024):
+   def frame(page):
+    factor=512/max(page.rect.width,page.rect.height)
+    pix=page.get_pixmap(matrix=pdf.Matrix(factor,factor),colorspace=pdf.csGRAY,alpha=False)
+    return np.frombuffer(pix.samples_mv,dtype=np.uint8).reshape(pix.height,pix.width).copy()
+   def score(a,b):
+    b=cv2.resize(b,(a.shape[1],a.shape[0]),interpolation=cv2.INTER_AREA)
+    if min(a.std(),b.std())<8:return 0
+    u,v=[cv2.GaussianBlur(x,(5,5),1.3).astype('float32') for x in (a,b)]
+    if np.mean(np.abs(u-v))>8:return 0
+    return float(cv2.matchTemplate(u,v,cv2.TM_CCOEFF_NORMED)[0,0])
+   # An image in the ZIP is not evidence unless this very chapter uses it.
+   # Resolve only the two fixed paths emitted by our exporter, never a URL.
+   def uses_leaf(n):
+    from xml.etree import ElementTree as ET
+    def body(file):
+     entry=z.NameToInfo.get('EPUB/'+file)
+     if not entry or not 0<entry.file_size<=2097152:return ()
+     try:
+      text=z.read(entry).decode('utf-8-sig')
+      if '<!ENTITY' in text or '<![' in text:return ()
+      root=ET.fromstring(text)
+     except (UnicodeError,ET.ParseError,ValueError):return ()
+     for child in root:
+      if child.tag in ('body','{http://www.w3.org/1999/xhtml}body'):return tuple(child.iter())
+     return ()
+    def has_image(nodes):
+     return any(x.tag in ('img','{http://www.w3.org/1999/xhtml}img') and
+                x.get('src')=='img/'+str(n)+'.jpg' for x in nodes)
+    chapter=body('p'+str(n)+'.xhtml')
+    if has_image(chapter):return True
+    target='s'+str(n)+'.xhtml'
+    linked=any(x.tag in ('a','{http://www.w3.org/1999/xhtml}a') and x.get('href')==target for x in chapter)
+    return linked and has_image(body(target))
+   for i in request['indices']:
+    name='EPUB/img/'+str(i+1)+'.jpg'
+    if i<0 or i>=len(book) or name not in z.NameToInfo:continue
+    if not uses_leaf(i+1):continue
+    info=z.getinfo(name)
+    if not 0<info.file_size<=12582912:continue
+    with Image.open(BytesIO(z.read(info)),formats=['JPEG']) as im:
+     if not 90000<=im.width*im.height<=12000000:continue
+     a=frame(book[i])
+     if abs((im.width/im.height)/(a.shape[1]/a.shape[0])-1)>.015:continue
+     b=np.array(im.convert('L'))
+    if not score(a,b)>=.97:continue
+    if any(score(frame(book[j]),b)>.94 for j in (i-1,i+1) if 0<=j<len(book)):continue
+    matched.append(i)
+ with open(out,'w',encoding='utf8') as result:json.dump(matched,result)
+
 if __name__=='__main__':
- if sys.argv[1:2]==['--cover']:cover_probe(*sys.argv[2:])
+ if sys.argv[1:2]==['--epub-images']:epub_images113(*sys.argv[2:])
+ elif sys.argv[1:2]==['--cover']:cover_probe(*sys.argv[2:])
  else:main(*sys.argv[1:])
-
-
-

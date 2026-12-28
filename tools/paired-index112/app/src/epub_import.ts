@@ -1,4 +1,4 @@
-import {scanOrigin113, type ScanOrigin113} from './epub_origin113'
+import {printedHeader113, scanOrigin113, type ScanOrigin113} from './epub_origin113.ts'
 import { strFromU8, unzipSync, type UnzipFileInfo } from 'fflate'
 
 export const MAX_EPUB_BYTES = 50 * 1024 * 1024
@@ -18,7 +18,7 @@ function scanBody222(markup:string, pageNumber:number){
   const body=markup.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i)?.[1]
   if(body===undefined)return markup
   // A compact export keeps the page marker without the two navigation links.
-  const marker = compactScanHeader(pageNumber)
+  const marker = printedHeader113(body,pageNumber)?.markup ?? compactScanHeader(pageNumber)
   if (body.trimStart().startsWith(marker)) return body.trimStart().slice(marker.length)
   // Only remove the generated toolbar. A printed heading is book content.
   return body.replace(/^\s*<header>\s*<span id="start" epub:type="pagebreak" title="[0-9]+">[^<]*<\/span>\s*·\s*<a href="s[0-9]+\.xhtml">[^<]*<\/a>\s*·\s*<a href="nav\.xhtml">[^<]*<\/a>\s*<\/header>/u,'')
@@ -105,16 +105,30 @@ export function parseEpub(data: Uint8Array, fileName: string): ParsedEpub {
 }
 
 /** Rendering reuses the bounded, validated archive instead of inflating it twice. */
-export function openEpub(data: Uint8Array, fileName: string): { parsed: ParsedEpub; files: Record<string, Uint8Array> } {
+export function openEpub(data: Uint8Array, fileName: string, mode: 'reader' | 'index' = 'reader'): { parsed: ParsedEpub; files: Record<string, Uint8Array> } {
   if (!/\.epub$/i.test(fileName)) throw new Error('اختر ملف EPUB صحيحًا')
   if (!data.length) throw new Error('ملف EPUB فارغ')
   if (data.length > MAX_EPUB_BYTES) throw new Error('حجم EPUB يتجاوز 50 ميجابايت')
   let expanded = 0
   let files: Record<string, Uint8Array>
   try {
-    files = unzipSync(data, { filter(info: UnzipFileInfo) { if (!safePath(info.name)) throw new Error('unsafe_path'); expanded += info.originalSize; if (expanded > MAX_EPUB_EXPANDED_BYTES) throw new Error('expanded_limit'); return true } })
+    let count = 0, retained = 0
+    files = unzipSync(data, { filter(info: UnzipFileInfo) {
+      if (!safePath(info.name)) throw new Error('unsafe_path')
+      expanded += info.originalSize
+      if (expanded > MAX_EPUB_EXPANDED_BYTES) throw new Error('expanded_limit')
+      if (mode === 'index') {
+        // All entries count against the archive limits, including skipped raster images.
+        if (++count > 10000) throw new Error('epub_archive_bound')
+        if (/\.(?:jpe?g|png|gif|webp|avif|bmp|tiff?)$/i.test(info.name)) return false
+        retained += info.originalSize
+        if (retained > 32 * 1024 * 1024) throw new Error('epub_archive_bound')
+      }
+      return true
+    } })
   } catch (error) {
     const code = error instanceof Error ? error.message : ''
+    if (mode === 'index' && (code === 'epub_archive_bound' || code === 'expanded_limit')) throw new Error('epub_archive_bound')
     if (code.includes('unsafe_path')) throw new Error('يحتوي EPUB مسارًا غير آمن')
     if (code.includes('expanded_limit')) throw new Error('محتوى EPUB المضغوط يتجاوز الحد الآمن')
     throw new Error('حزمة EPUB تالفة أو غير صالحة')
