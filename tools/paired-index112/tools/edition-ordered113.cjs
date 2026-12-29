@@ -1,6 +1,6 @@
 // Ordered Arabic line evidence. Existing links are read-only, including many-to-one links.
 const strip=s=>String(s||'').normalize('NFKC').replace(/[آأإٱ]/g,'ا').replace(/[ئىي]/g,'ي').replace(/[ةه]/g,'ه').replace(/ؤ/g,'و').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)&15)).replace(/[^0-9\u0621-\u063a\u0641-\u064a]/g,'')
-function scores113(pages,lines,ordered,targets){
+function scores113(pages,lines,ordered,targets,all,back){
  const words=new Map(),k=9
  // Only keep windows from requested text. Repeated material cannot anchor a page.
  for(const j of targets){
@@ -29,7 +29,6 @@ function scores113(pages,lines,ordered,targets){
    }
   }
  }
- const all=new Map(),back=new Map()
  const get=(rows,i)=>{if(!rows.has(i))rows.set(i,new Map());return rows.get(i)}
  // Words iterate in text order. Require non-overlapping matching spans
  // in the same physical order on the printed page.
@@ -48,7 +47,6 @@ function scores113(pages,lines,ordered,targets){
   if(line!==v.row)v.height++
   v.row=line;v.col=offset;v.last=p+k
  }
- return {all,back}
 }
 
 function windows(text,map){
@@ -73,7 +71,7 @@ function windows(text,map){
  for(const n of [...ids])for(const i of [n-1,n+1])if(r[i]&&f[r[i]-1]===i+1)ids.add(i)
  return {ids,missing}
 }
-function selectScans(text,map,limit=320){
+function selectScans(text,map,limit=map.reverse.length){
  const {ids}=windows(text,map)
  if(ids.size>limit)return []
  return [...ids].sort((a,b)=>a-b)
@@ -115,12 +113,22 @@ function proposals113(text,lines,ordered,map,validation=false){
  const {missing}=windows(text,map)
  if(!missing.size)return []
  const pages=text.map(strip),targets=new Set(),proof=[]
+ const all=new Map(),back=new Map()
+ // Bound the temporary n-gram index, not the book. Each pass still
+ // checks every other text page and every scan for duplicate evidence.
+ // Keep the reverse competitors until all passes have finished.
+ const flush=()=>{
+  if(targets.size)scores113(pages,lines,ordered,targets,all,back)
+  targets.clear()
+ }
  let chars=0
  for(const [j,n] of f.entries())if(!n||ordered.has(n-1)||ordered.has(n)||ordered.has(n-2)){
-  if((chars+=pages[j].length)>650000)return []
+  if(pages[j].length>650000)return []
+  if(chars+pages[j].length>650000){flush();chars=0}
+  chars+=pages[j].length
   targets.add(j)
  }
- const {all,back}=scores113(pages,lines,ordered,targets)
+ flush()
  const competing=(m,a)=>{let n=0;for(const v of m.values())if(v!==a)n=Math.max(n,v.hit);return n}
  for(const [j,m] of all){
   if(!missing.has(j)&&!(validation&&f[j]&&ordered.has(f[j]-1)&&r[f[j]-1]===j+1))continue
@@ -174,4 +182,3 @@ function applyOrdered(text,lines,ordered,map){
  return gains
 }
 module.exports={selectScans,proposals113,applyOrdered}
-

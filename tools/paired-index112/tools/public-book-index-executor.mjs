@@ -36,10 +36,10 @@ export function extractPublicBookBounded(input,options={}){
   let timer
   const finish=(error,result)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(hardLimit);if(pdf)worker.kill();else void worker.terminate();error?reject(error):resolve(result)}
   // A heavily contended machine can spend most of the elapsed interval waiting for CPU.
-  // Keep caller deadlines strict. Only measured Word jobs and progressing PDF bookmark jobs can use spare wall time.
-  const measured=options.timeoutMs===undefined&&!!input.map&&
-   input.mime.split(';',1)[0].trim().toLowerCase()==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'&&
-   typeof worker.cpuUsage==='function'
+  // Keep caller deadlines strict. Only measured jobs and progressing PDF bookmarks can use spare wall time.
+  const mime=String(input.mime).split(';',1)[0].trim().toLowerCase()
+  const measured=options.timeoutMs===undefined&&typeof worker.cpuUsage==='function'&&
+   (mime==='application/epub+zip'||(!!input.map&&mime==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'))
   const expire=()=>finish(Error('extraction_timeout'))
   const hardLimit=setTimeout(expire,measured||bookmarks?timeoutMs*4:timeoutMs)
   let lastPage=-2,used=0

@@ -1,4 +1,5 @@
 import {gzipSync,gunzipSync} from 'node:zlib'
+import {confirmSupplement113} from './edition-supplement113.mjs'
 import {volumePages113} from './word-volumes113.mjs'
 import align from './edition-anchors113.cjs'
 import ordered from './edition-ordered113.cjs'
@@ -214,27 +215,37 @@ export async function verifiedSpine113(pair,pages,env=process.env){
 // For newly uploaded OCR books with no local conversion receipt, a marker
 // alone proves nothing. Confirm the scan hash, indexed text, existing anchors
 // and the complete illustration on each short, otherwise unaligned leaf.
-export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining){
+export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body=new Map()){
  const n=pages.length
  if(!pair.epubProof||pair.mime!=='application/epub+zip'||pair.sourceSetSha256||
     !map||map.forward?.length!==n||map.reverse?.length!==n||remaining()<45000)return
- const indices=[]
+ const indices=[],blank=[],supplement=[]
  for(let i=0;i<n;i++){
   const a=map.forward[i],b=map.reverse[i]
   if(a===i+1&&b===i+1)continue
   if(a!==null||b!==null)return
   if(pages[i].trim().length<=256)indices.push(i)
+  // A white leaf needs two immediately adjacent, independent text anchors.
+  if(!pages[i].trim()&&map.forward[i-1]===i&&map.forward[i+1]===i+2&&
+     pages[i-1]?.trim()&&pages[i+1]?.trim())blank.push(i)
+  if(confirmSupplement113(pages[i],body.get(i)))supplement.push(i)
  }
- if(!indices.length||map.forward.filter(Boolean).length<Math.max(3,n*.55))return
+ const anchored=map.forward.filter(Boolean).length
+ if((!indices.length&&!supplement.length)||anchored<Math.max(3,n*.55))return
  const source=await fetchBytes('epub-proof',pair.hash)
  const {openEpub}=await import('../app/src/epub_import.ts')
  const {parsed}=openEpub(source,'source.epub','index')
  if(parsed.scanOrigin113?.pdf!==pair.pdfHash||parsed.scanOrigin113.pages!==n||
     parsed.chapters.length!==n||parsed.chapters.some((ch,i)=>ch.text!==pages[i]))return
+ // Supplemental matches require an almost complete, unshifted scan.
+ if(anchored>=Math.max(8,n*.9)){
+  for(const i of supplement)map.forward[i]=map.reverse[i]=i+1
+ }
+ if(!indices.length)return
  const dir=await mkdtemp(join(tmpdir(),'kh-leaves-'))
  const paths=['source.epub','scan.pdf','leaves.json','matches.json'].map(name=>join(dir,name))
  try{
-  for(const [i,data] of [source,bytes,JSON.stringify({count:n,indices})].entries())await writeFile(paths[i],data,{mode:0o600,flag:'wx'})
+  for(const [i,data] of [source,bytes,JSON.stringify({count:n,indices,blank})].entries())await writeFile(paths[i],data,{mode:0o600,flag:'wx'})
   await run(process.env.KH_PAIR_PYTHON||'python',[fileURLToPath(new URL('./edition-ocr113.py',import.meta.url)),'--epub-images',...paths],{timeout:Math.min(120000,Math.max(1,remaining()-5000)),windowsHide:true,maxBuffer:262144})
   const matched=JSON.parse(await readFile(paths[3],'utf8'))
   const eligible=new Set(indices)
@@ -266,6 +277,7 @@ export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,bat
      const lines=chunked?await read('primary'):scan===readScan?await readScan(bytes,null,false,Math.max(1,remaining()),reference):await scan(bytes)
      if(!Array.isArray(lines)||!lines.length||lines.length>50000)throw Error('invalid_ocr')
      map=align(pages,lines).map
+     const body=new Map()
      if(scan===readScan){
       const enriched=lines.slice()
       await recoverFine113(pages,lines,map,async(ids,detail)=>{
@@ -274,14 +286,19 @@ export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,bat
        return more
       })
       // Preserve verified anchors even if the optional extra pass runs out of time.
-      if(chunked)await recoverOrdered113(pages,lines,map,ids=>read("body",ids),enriched)
+      const bodies=async ids=>{
+       const rows=chunked?await read("body",ids):await readScan(bytes,ids,"body",Math.max(1,remaining()))
+       if(pair.epubProof)ids.forEach((id,i)=>body.set(id,rows[i]))
+       return rows
+      }
+      if(chunked)await recoverOrdered113(pages,lines,map,bodies,enriched)
       else if(remaining()>45000){
-       try{await recoverOrdered113(pages,lines,map,ids=>readScan(bytes,ids,"body",Math.max(1,remaining())),enriched)}
+       try{await recoverOrdered113(pages,lines,map,bodies,enriched)}
        catch(error){if(!error?.killed||error?.signal!=='SIGTERM')throw error}
       }
      }
      if(scan===readScan&&pair.epubProof){
-      try{await recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining)}
+      try{await recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body)}
       catch(error){if(error?.message==='source_digest_mismatch')throw error} // Optional visual pass cannot discard proven text anchors.
      }
      if(scan===readScan&&coverCandidate113(pair,pages,map)){
