@@ -1,5 +1,6 @@
 import {gzipSync,gunzipSync} from 'node:zlib'
 import {confirmSupplement113} from './edition-supplement113.mjs'
+import {visibleWordPages113} from './word-fragments113.mjs'
 import {volumePages113} from './word-volumes113.mjs'
 import align from './edition-anchors113.cjs'
 import ordered from './edition-ordered113.cjs'
@@ -278,7 +279,7 @@ export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remai
  }
 }
 
-export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,batchSize,deadline=performance.now()+1650000}={}){
+export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,batchSize,readPublicWord,deadline=performance.now()+1650000}={}){
  const summary={ready:0,distinct:0,retry:0}
  for(let i=0;i<limit;i++){
   const {job:pair,retryAfter}=await gateway({op:'pair-next'})
@@ -286,7 +287,8 @@ export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,bat
   const remaining=()=>Math.floor(deadline-performance.now())
   const fetchBytes=async(kind,hash)=>checked(await gateway({op:'pair-read',kind,pair},true),hash)
   try{
-   const pages=indexPages(JSON.parse((await fetchBytes('index',pair.manifest)).toString('utf8')),pair)
+   const index=JSON.parse((await fetchBytes('index',pair.manifest)).toString('utf8'))
+   const pages=await visibleWordPages113(pair,index,indexPages(index,pair),readPublicWord)
    let map=null
    if(pages.length){
     const bytes=await fetchBytes('pdf',pair.pdfHash)
