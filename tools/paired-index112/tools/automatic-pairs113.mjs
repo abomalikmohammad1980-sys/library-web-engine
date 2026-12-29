@@ -242,10 +242,17 @@ export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remai
   if(strong.size!==anchored)return
  }
  const source=await fetchBytes('epub-proof',pair.hash)
- const {openEpub}=await import('../app/src/epub_import.ts')
- const {parsed}=openEpub(source,'source.epub','index')
+ const {openEpub,cleanMarkup}=await import('../app/src/epub_import.ts')
+ const {parsed,files}=openEpub(source,'source.epub','index')
  if(parsed.scanOrigin113?.pdf!==pair.pdfHash||parsed.scanOrigin113.pages!==n||
-    parsed.chapters.length!==n||parsed.chapters.some((ch,i)=>ch.text!==pages[i]))return
+    parsed.chapters.length!==n)return
+ if(!parsed.chapters.every((ch,i)=>ch.text===pages[i])){
+  // Older indexes included the XHTML title and navigation. Reproduce that
+  // exact serialization for the entire spine from the verified source.
+  // Never strip arbitrary prefixes or accept mixed or partial matches.
+  const decode=new TextDecoder('utf-8',{fatal:true})
+  if(!parsed.chapters.every((ch,i)=>files[ch.path]&&cleanMarkup(decode.decode(files[ch.path]))===pages[i]))return
+ }
  // Supplemental matches require an almost complete, unshifted scan.
  if(anchored>=Math.max(8,n*.9)){
   for(const i of supplement)map.forward[i]=map.reverse[i]=i+1

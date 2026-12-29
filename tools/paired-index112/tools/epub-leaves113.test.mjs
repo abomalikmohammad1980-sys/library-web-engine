@@ -101,10 +101,12 @@ test('short sequential volumes require two strong body anchors and every origina
   files['EPUB/p'+i+'.xhtml']=strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><header><span id="start" epub:type="pagebreak" title="'+i+'">'+i+'</span></header><img src="img/'+i+'.jpg"/><p>'+('نص الجزء '+i+' ').repeat(i>2?12:1)+'</p></body></html>')
  }
  files['EPUB/package.opf']=strToU8('<package><metadata><dc:identifier id="uid">urn:sha256:'+pdfHash+'</dc:identifier><dc:source>urn:sha256:'+pdfHash+'</dc:source></metadata><manifest>'+manifest+'</manifest><spine>'+spine+'</spine></package>')
- const run=async (evidence,swap=0)=>{
+ const run=async (evidence,swap=0,legacy=false)=>{
   const pack=zipSync(swap?{...files,['EPUB/img/'+swap+'.jpg']:files['EPUB/img/1.jpg']}:files)
   const pair={mime:'application/epub+zip',hash:digest(pack),pdfHash,epubProof:true}
-  const pages=openEpub(pack,'short.epub','index').parsed.chapters.map(c=>c.text)
+  const pages=openEpub(pack,'short.epub','index').parsed.chapters.map((c,i)=>legacy?String(i+1)+' \n'+c.text:c.text)
+  if(legacy==='altered')pages[3]+=' other'
+  if(legacy==='mixed')pages[2]=openEpub(pack,'short.epub','index').parsed.chapters[2].text
   const map={forward:[null,null,3,4],reverse:[null,null,3,4]}
   await recoverEpubImages113(pair,pages,map,pdf,async()=>pack,()=>120000,new Map(),evidence)
   assert.deepEqual(map.forward,map.reverse)
@@ -112,6 +114,9 @@ test('short sequential volumes require two strong body anchors and every origina
  }
  const both=[[3,3,101,84],[4,4,115,95]],unchanged=[null,null,3,4]
  assert.deepEqual(await run(both),[1,2,3,4])
+ assert.deepEqual(await run(both,0,true),[1,2,3,4])
+ assert.deepEqual(await run(both,0,'altered'),unchanged)
+ assert.deepEqual(await run(both,0,'mixed'),unchanged)
  assert.deepEqual(await run(both,2),unchanged)
  assert.deepEqual(await run(both,4),unchanged)
  assert.deepEqual(await run([[3,3,101,84],[3,3,101,84]]),unchanged)
