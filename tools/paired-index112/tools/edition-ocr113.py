@@ -241,11 +241,14 @@ def epub_images113(source,scan,requested,out):
     u,v=tight(a),tight(b)
     if u is None or v is None or abs(u.shape[1]*v.shape[0]/(u.shape[0]*v.shape[1])-1)>.02:return 0
     return score(u,v)
+   full=request.get('fullProof') is True
+   if full and len(book)>8:raise ValueError('invalid_visual_bounds')
    blank=set(request.get('blank',[]))
    for i in request['indices']:
     if i<0 or i>=len(book):continue
     prefix='EPUB/img/'+str(i+1)
     suffix='' if prefix+'.jpg' in z.NameToInfo else 'a0'
+    if full and suffix:continue
     name=prefix+suffix+'.jpg'
     if name not in z.NameToInfo or not uses_leaf(i+1,suffix):continue
     info=z.getinfo(name)
@@ -265,7 +268,8 @@ def epub_images113(source,scan,requested,out):
      b=np.array(im.convert('L'))
     measure=title_score if suffix else score
     if not measure(a,b)>=.97:continue
-    if any(measure(frame(book[j]),b)>.94 for j in (i-1,i+1) if 0<=j<len(book)):continue
+    others=range(len(book)) if full else (i-1,i+1)
+    if any(measure(frame(book[j]),b)>.94 for j in others if j!=i and 0<=j<len(book)):continue
     matched.append(i)
  with open(out,'w',encoding='utf8') as result:json.dump(matched,result)
 

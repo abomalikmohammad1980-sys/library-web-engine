@@ -215,7 +215,7 @@ export async function verifiedSpine113(pair,pages,env=process.env){
 // For newly uploaded OCR books with no local conversion receipt, a marker
 // alone proves nothing. Confirm the scan hash, indexed text, existing anchors
 // and the complete illustration on each short, otherwise unaligned leaf.
-export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body=new Map()){
+export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body=new Map(),evidence=[]){
  const n=pages.length
  if(!pair.epubProof||pair.mime!=='application/epub+zip'||pair.sourceSetSha256||
     !map||map.forward?.length!==n||map.reverse?.length!==n||remaining()<45000)return
@@ -231,7 +231,16 @@ export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remai
   if(confirmSupplement113(pages[i],body.get(i)))supplement.push(i)
  }
  const anchored=map.forward.filter(Boolean).length
- if((!indices.length&&!supplement.length)||anchored<Math.max(3,n*.55))return
+ if(!indices.length&&!supplement.length)return
+ // A short book may contain just two text pages and illustrated front matter.
+ // Before using this path, require independent, substantial OCR on at least
+ // half the book. All leaves must then match full, unique plates in order.
+ const fullProof=anchored<Math.max(3,n*.55)
+ if(fullProof){
+  if(anchored<2||anchored*2<n||n>8||indices.length!==n-anchored)return
+  const strong=new Set(evidence.filter(([i,j,support])=>i===j&&map.forward[i-1]===i&&support>=80).map(([i])=>i))
+  if(strong.size!==anchored)return
+ }
  const source=await fetchBytes('epub-proof',pair.hash)
  const {openEpub}=await import('../app/src/epub_import.ts')
  const {parsed}=openEpub(source,'source.epub','index')
@@ -245,9 +254,14 @@ export async function recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remai
  const dir=await mkdtemp(join(tmpdir(),'kh-leaves-'))
  const paths=['source.epub','scan.pdf','leaves.json','matches.json'].map(name=>join(dir,name))
  try{
-  for(const [i,data] of [source,bytes,JSON.stringify({count:n,indices,blank})].entries())await writeFile(paths[i],data,{mode:0o600,flag:'wx'})
+  for(const [i,data] of [source,bytes,JSON.stringify(fullProof?{count:n,indices:pages.map((_,i)=>i),fullProof:true}:{count:n,indices,blank})].entries())await writeFile(paths[i],data,{mode:0o600,flag:'wx'})
   await run(process.env.KH_PAIR_PYTHON||'python',[fileURLToPath(new URL('./edition-ocr113.py',import.meta.url)),'--epub-images',...paths],{timeout:Math.min(120000,Math.max(1,remaining()-5000)),windowsHide:true,maxBuffer:262144})
   const matched=JSON.parse(await readFile(paths[3],'utf8'))
+  if(fullProof){
+   if(!Array.isArray(matched)||matched.length!==n||!matched.every((v,i)=>v===i))return
+   for(const i of indices)map.forward[i]=map.reverse[i]=i+1
+   return
+  }
   const eligible=new Set(indices)
   if(!Array.isArray(matched)||matched.some(i=>!eligible.has(i)))return
   for(const i of matched)map.forward[i]=map.reverse[i]=i+1
@@ -276,7 +290,8 @@ export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,bat
      const read=(phase,indices)=>readRanges113({pair,gateway,bytes,phase,indices,remaining,readPart,batchSize,reference})
      const lines=chunked?await read('primary'):scan===readScan?await readScan(bytes,null,false,Math.max(1,remaining()),reference):await scan(bytes)
      if(!Array.isArray(lines)||!lines.length||lines.length>50000)throw Error('invalid_ocr')
-     map=align(pages,lines).map
+     const alignment=align(pages,lines)
+     map=alignment.map
      const body=new Map()
      if(scan===readScan){
       const enriched=lines.slice()
@@ -298,7 +313,7 @@ export async function drainPairs113(gateway,{scan=readScan,limit=20,readPart,bat
       }
      }
      if(scan===readScan&&pair.epubProof){
-      try{await recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body)}
+      try{await recoverEpubImages113(pair,pages,map,bytes,fetchBytes,remaining,body,alignment.evidence)}
       catch(error){if(error?.message==='source_digest_mismatch')throw error} // Optional visual pass cannot discard proven text anchors.
      }
      if(scan===readScan&&coverCandidate113(pair,pages,map)){

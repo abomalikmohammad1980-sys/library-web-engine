@@ -72,3 +72,48 @@ test('visual recovery respects the actual chapter, same-leaf scan, repeated plat
  const shifted=original.slice();shifted[6]=8
  await recoverEpubImages113(pair,pages,{forward:shifted,reverse:original.slice()},pdf,()=>assert.fail('shifted edition'),()=>120000)
 })
+
+test('short sequential volumes require two strong body anchors and every original plate including the anchors',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'kh-four-'))
+ const cleanup=['volume.pdf',...Array.from({length:4},(_,i)=>(i+1)+'.jpg')]
+ t.after(()=>{
+  for(const file of cleanup)try{unlinkSync(join(dir,file))}catch(e){if(e.code!=='ENOENT')throw e}
+  rmdirSync(dir)
+ })
+ execFileSync(process.env.KH_PAIR_PYTHON||'python',['-I','-c',[
+  'import pymupdf as pdf',
+  'd=pdf.open()',
+  'for i in range(1,5):',
+  ' p=d.new_page(width=384,height=512)',
+  ' for j in range(8):',
+  '  x=12+(i*65+j*34)%212',
+  '  p.draw_rect((x,30+j*58,x+130,60+j*58),color=None,fill=(0,0,0))',
+  ' p.get_pixmap().save(str(i)+".jpg",jpg_quality=96)',
+  'd.save("volume.pdf")'
+ ].join('\n')],{cwd:dir,windowsHide:true})
+ const pdf=readFileSync(join(dir,'volume.pdf')),pdfHash=digest(pdf)
+ const files={mimetype:strToU8('application/epub+zip'),'META-INF/container.xml':strToU8('<container><rootfile full-path="EPUB/package.opf"/></container>')}
+ let manifest='',spine=''
+ for(let i=1;i<=4;i++){
+  manifest+='<item id="p'+i+'" href="p'+i+'.xhtml" media-type="application/xhtml+xml"/>'
+  spine+='<itemref idref="p'+i+'"/>'
+  files['EPUB/img/'+i+'.jpg']=readFileSync(join(dir,i+'.jpg'))
+  files['EPUB/p'+i+'.xhtml']=strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><header><span id="start" epub:type="pagebreak" title="'+i+'">'+i+'</span></header><img src="img/'+i+'.jpg"/><p>'+('نص الجزء '+i+' ').repeat(i>2?12:1)+'</p></body></html>')
+ }
+ files['EPUB/package.opf']=strToU8('<package><metadata><dc:identifier id="uid">urn:sha256:'+pdfHash+'</dc:identifier><dc:source>urn:sha256:'+pdfHash+'</dc:source></metadata><manifest>'+manifest+'</manifest><spine>'+spine+'</spine></package>')
+ const run=async (evidence,swap=0)=>{
+  const pack=zipSync(swap?{...files,['EPUB/img/'+swap+'.jpg']:files['EPUB/img/1.jpg']}:files)
+  const pair={mime:'application/epub+zip',hash:digest(pack),pdfHash,epubProof:true}
+  const pages=openEpub(pack,'short.epub','index').parsed.chapters.map(c=>c.text)
+  const map={forward:[null,null,3,4],reverse:[null,null,3,4]}
+  await recoverEpubImages113(pair,pages,map,pdf,async()=>pack,()=>120000,new Map(),evidence)
+  assert.deepEqual(map.forward,map.reverse)
+  return map.forward
+ }
+ const both=[[3,3,101,84],[4,4,115,95]],unchanged=[null,null,3,4]
+ assert.deepEqual(await run(both),[1,2,3,4])
+ assert.deepEqual(await run(both,2),unchanged)
+ assert.deepEqual(await run(both,4),unchanged)
+ assert.deepEqual(await run([[3,3,101,84],[3,3,101,84]]),unchanged)
+ assert.deepEqual(await run([[3,3,101,84],[4,4,21,12]]),unchanged)
+})
