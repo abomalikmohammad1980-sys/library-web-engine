@@ -17,7 +17,7 @@ export async function afterIndex113({config,gateway,mode,write,options}){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
   const config=ingestionRuntimeConfig(process.env)
-  const report=await afterIndex113({config,gateway:ingestionGateway(config),mode:process.argv[2],write:v=>appendFileSync(process.env.GITHUB_OUTPUT,v)})
+  const report=await afterIndex113({config,gateway:ingestionGateway(config),options:config.origin==='https://khzanah.com'?{readPublicWord:fetch}:undefined,mode:process.argv[2],write:v=>appendFileSync(process.env.GITHUB_OUTPUT,v)})
   console.log(JSON.stringify(report))
   if(report.retry)process.exitCode=2
  }catch(error){
