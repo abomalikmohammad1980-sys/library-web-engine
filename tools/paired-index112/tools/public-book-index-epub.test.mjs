@@ -54,3 +54,8 @@ test('EPUB-only transport allowance retains archive, non-image, path and PDF pro
  for(let i=0;i<10000;i++)many['img/'+i+'.png']=new Uint8Array(0)
  assert.throws(()=>extractPublicEpub(zipSync(many,{level:0})),/epub_archive_bound/)
 })
+test('EPUB keeps explicit deadlines strict even when CPU accounting is available',async()=>{
+ const input={mime:'application/epub+zip',bytes:fixture(3)}
+ assert.throws(()=>extractPublicBookBounded(input,{timeoutMs:30001}),/invalid_extraction_timeout/)
+ await assert.rejects(extractPublicBookBounded(input,{timeoutMs:1}),/extraction_timeout/)
+})

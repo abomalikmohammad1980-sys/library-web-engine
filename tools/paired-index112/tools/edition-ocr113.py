@@ -211,7 +211,7 @@ def epub_images113(source,scan,requested,out):
     return float(cv2.matchTemplate(u,v,cv2.TM_CCOEFF_NORMED)[0,0])
    # An image in the ZIP is not evidence unless this very chapter uses it.
    # Resolve only the two fixed paths emitted by our exporter, never a URL.
-   def uses_leaf(n):
+   def uses_leaf(n,suffix):
     from xml.etree import ElementTree as ET
     def body(file):
      entry=z.NameToInfo.get('EPUB/'+file)
@@ -226,25 +226,46 @@ def epub_images113(source,scan,requested,out):
      return ()
     def has_image(nodes):
      return any(x.tag in ('img','{http://www.w3.org/1999/xhtml}img') and
-                x.get('src')=='img/'+str(n)+'.jpg' for x in nodes)
+                x.get('src')=='img/'+str(n)+suffix+'.jpg' for x in nodes)
     chapter=body('p'+str(n)+'.xhtml')
     if has_image(chapter):return True
     target='s'+str(n)+'.xhtml'
     linked=any(x.tag in ('a','{http://www.w3.org/1999/xhtml}a') and x.get('href')==target for x in chapter)
     return linked and has_image(body(target))
+   def tight(a):
+    # Remove only the white margin. Require ink spanning most of both axes.
+    x,y,w,h=cv2.boundingRect((a<180).astype(np.uint8))
+    if w<.60*a.shape[1] or h<.65*a.shape[0]:return None
+    return a[y:y+h,x:x+w]
+   def title_score(a,b):
+    u,v=tight(a),tight(b)
+    if u is None or v is None or abs(u.shape[1]*v.shape[0]/(u.shape[0]*v.shape[1])-1)>.02:return 0
+    return score(u,v)
+   blank=set(request.get('blank',[]))
    for i in request['indices']:
-    name='EPUB/img/'+str(i+1)+'.jpg'
-    if i<0 or i>=len(book) or name not in z.NameToInfo:continue
-    if not uses_leaf(i+1):continue
+    if i<0 or i>=len(book):continue
+    prefix='EPUB/img/'+str(i+1)
+    suffix='' if prefix+'.jpg' in z.NameToInfo else 'a0'
+    name=prefix+suffix+'.jpg'
+    if name not in z.NameToInfo or not uses_leaf(i+1,suffix):continue
     info=z.getinfo(name)
     if not 0<info.file_size<=12582912:continue
     with Image.open(BytesIO(z.read(info)),formats=['JPEG']) as im:
      if not 90000<=im.width*im.height<=12000000:continue
      a=frame(book[i])
-     if abs((im.width/im.height)/(a.shape[1]/a.shape[0])-1)>.015:continue
+     if not suffix and abs((im.width/im.height)/(a.shape[1]/a.shape[0])-1)>.015:continue
+     if not suffix and i in blank and a.min()==255 and all(lo==255 for lo,_ in im.convert('RGB').getextrema()):
+      page=book[i]
+      scale=min(im.width/page.rect.width,im.height/page.rect.height)
+      if 1<=scale<=6:
+       pix=page.get_pixmap(matrix=pdf.Matrix(scale,scale),colorspace=pdf.csRGB,alpha=False)
+       if abs(pix.width-im.width)<=1 and abs(pix.height-im.height)<=1 and np.frombuffer(pix.samples_mv,dtype=np.uint8).min()==255:
+        matched.append(i)
+      continue
      b=np.array(im.convert('L'))
-    if not score(a,b)>=.97:continue
-    if any(score(frame(book[j]),b)>.94 for j in (i-1,i+1) if 0<=j<len(book)):continue
+    measure=title_score if suffix else score
+    if not measure(a,b)>=.97:continue
+    if any(measure(frame(book[j]),b)>.94 for j in (i-1,i+1) if 0<=j<len(book)):continue
     matched.append(i)
  with open(out,'w',encoding='utf8') as result:json.dump(matched,result)
 

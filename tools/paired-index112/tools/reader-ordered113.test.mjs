@@ -80,3 +80,27 @@ test('same scan can end the preceding text page and contain the next one without
  assert.deepEqual(await attempt([...lead,...tail.slice(0,2)]),[null,0])
 })
 
+test('large books retain global line evidence across OCR and text batches',async()=>{
+ const n=720,anchors=Array.from({length:n},(_,i)=>i%5===2?null:i+1)
+ const last=n-3,early=2
+ const pages=anchors.map(()=> 'س'.repeat(1000))
+ pages[early]=second.join(' ')
+ pages[last]=page
+ const primary=pages.map(()=>[])
+ const attempt=async(duplicate,competition)=>{
+  const map={forward:anchors.slice(),reverse:anchors.slice()}
+  const gains=await recoverOrdered113(pages,primary,map,async ids=>{
+   assert(ids.length>320)
+   return ids.map(i=>i===early?second:i===last?lines:i===last-1&&duplicate?second:i===early+1&&competition?lines:[])
+  })
+  for(const [i,num] of anchors.entries())if(num){
+   assert.equal(map.forward[i],num)
+   assert.equal(map.reverse[i],num)
+  }
+  return gains.map(x=>[x.text,x.scan])
+ }
+ assert.deepEqual(await attempt(false,false),[[early+1,early+1],[last+1,last+1]])
+ assert.deepEqual(await attempt(true,true),[])
+ pages[last]=pages[early]
+ assert.deepEqual(await attempt(false,false),[])
+})

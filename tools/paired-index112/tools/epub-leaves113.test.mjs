@@ -13,7 +13,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex')
 test('visual recovery respects the actual chapter, same-leaf scan, repeated plates and content anchors',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'kh-test-leaves-'))
  t.after(()=>{
-  for(const file of ['fixture.pdf','1.jpg','2.jpg','3.jpg','4.jpg','5.jpg']){
+  for(const file of ['fixture.pdf','1.jpg','2.jpg','3.jpg','4.jpg','5.jpg','7.jpg','9.jpg','11.jpg','12.jpg']){
    try{unlinkSync(join(dir,file))}catch(e){if(e.code!=='ENOENT')throw e}
   }
   rmdirSync(dir)
@@ -23,6 +23,10 @@ test('visual recovery respects the actual chapter, same-leaf scan, repeated plat
  'doc=pdf.open()',
  'for n in range(1,13):',
  ' p=doc.new_page(width=384,height=512)',
+ ' if n in (7,9,11,12):',
+ '  p.get_pixmap().save(str(n)+".jpg",jpg_quality=96)',
+ '  if n==9:p.insert_text((100,100),"Do not skip")',
+ '  continue',
  ' k=2 if n==3 else n',
  ' for r in range(10):',
  '  x=(k*37+r*23)%220+10',
@@ -36,8 +40,8 @@ test('visual recovery respects the actual chapter, same-leaf scan, repeated plat
  for(let i=1;i<=12;i++){
   manifest+='<item id="p'+i+'" href="p'+i+'.xhtml" media-type="application/xhtml+xml"/>'
   spine+='<itemref idref="p'+i+'"/>'
-  if(i<=5)files['EPUB/img/'+i+'.jpg']=readFileSync(join(dir,(i===4?1:i)+'.jpg'))
-  const image=i===5?'':i===1?'<a href="s1.xhtml">المصورة</a>':i<=4?'<img src="img/'+i+'.jpg"/>':'<p>المتن الموافق للصفحة '+i+'</p>'
+  if(i<=5||[7,9,11,12].includes(i))files['EPUB/img/'+i+'.jpg']=readFileSync(join(dir,(i===4?1:i)+'.jpg'))
+  const image=i===5?'':i===1?'<a href="s1.xhtml">المصورة</a>':i<=4||[7,9,11,12].includes(i)?'<img src="img/'+i+'.jpg"/>':'<p>المتن الموافق للصفحة '+i+'</p>'
   files['EPUB/p'+i+'.xhtml']=strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><header data-scan-index="'+i+'"><span id="start" epub:type="pagebreak" title="'+(i+8)+'">'+(i+8)+'</span></header>'+image+'</body></html>')
  }
  files['EPUB/s1.xhtml']=strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><figure><img src="img/1.jpg"/></figure></body></html>')
@@ -58,6 +62,13 @@ test('visual recovery respects the actual chapter, same-leaf scan, repeated plat
   await recoverEpubImages113(record,text,bad,pdf,load,()=>120000)
   assert.deepEqual(bad.forward,original);assert.deepEqual(bad.reverse,original)
  }
+ // Only an isolated white leaf between two corroborated text pages can be restored.
+ const holes=pages.map((_,i)=>[7,9,11,12].includes(i+1)?null:i+1)
+ const blanks={forward:holes.slice(),reverse:holes.slice()}
+ await recoverEpubImages113(pair,pages,blanks,pdf,load,()=>120000)
+ holes[6]=7
+ assert.deepEqual(blanks.forward,holes)
+ assert.deepEqual(blanks.reverse,holes)
  const shifted=original.slice();shifted[6]=8
  await recoverEpubImages113(pair,pages,{forward:shifted,reverse:original.slice()},pdf,()=>assert.fail('shifted edition'),()=>120000)
 })
