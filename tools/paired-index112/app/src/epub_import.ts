@@ -23,7 +23,7 @@ function scanBody222(markup:string, pageNumber:number){
   // Only remove the generated toolbar. A printed heading is book content.
   return body.replace(/^\s*<header>\s*<span id="start" epub:type="pagebreak" title="[0-9]+">[^<]*<\/span>\s*·\s*<a href="s[0-9]+\.xhtml">[^<]*<\/a>\s*·\s*<a href="nav\.xhtml">[^<]*<\/a>\s*<\/header>/u,'')
 }
-function cleanMarkup(value: string): string {
+export function cleanMarkup(value: string): string {
   return decodeXml(value.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<(br|p|div|h[1-6]|li|section|article)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim())
     .split('\n').filter(line => !/^(?:unknown|cover)$/iu.test(line.trim())).join('\n').replace(/\n\s*\n+/g, '\n\n').trim()
 }
