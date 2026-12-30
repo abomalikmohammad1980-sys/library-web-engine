@@ -139,6 +139,11 @@ export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now
   }catch(error){
    summary.failed++
    const code=/^[a-z][a-z0-9_]{0,79}$/.test(error?.message??'')?error.message:'extraction_failed'
+   if(target&&code==='word_map_source_mismatch'&&error.wordProof){
+    const {sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags}=error.wordProof
+    if([sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000))
+     summary.wordMapDiagnostic={sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags}
+   }
    await gateway({op:'fail',lease,code}).catch(()=>{})
   }
  }
