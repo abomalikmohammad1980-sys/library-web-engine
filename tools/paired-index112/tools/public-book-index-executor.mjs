@@ -74,7 +74,13 @@ export function extractPublicBookBounded(input,options={}){
     clearTimeout(timer);timer=setTimeout(expire,timeoutMs-used)
     return
    }
-   const error=message.error?Error(message.error):null;if(error&&input.extractionProfile===PDF_TEXT_PREPARATION_V1&&message.diagnostic?.contract==='khizana-textual-pdf-preparation-failure-diagnostic/1')error.preparationDiagnostic=Object.freeze({...message.diagnostic});finish(error,message.result)})
+   const error=message.error?Error(message.error):null;
+   if(error?.message==='word_map_source_mismatch'&&message.wordProof){
+    const {sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags}=message.wordProof
+    if([sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000))
+     error.wordProof=Object.freeze({sourceCount,mapCount,firstOff,sourceTextCount,mapTextCount,flags})
+   }
+   if(error&&input.extractionProfile===PDF_TEXT_PREPARATION_V1&&message.diagnostic?.contract==='khizana-textual-pdf-preparation-failure-diagnostic/1')error.preparationDiagnostic=Object.freeze({...message.diagnostic});finish(error,message.result)})
   worker.once('error',()=>finish(Error('extraction_worker_failed')))
   worker.once('exit',()=>{if(!done)finish(Error('extraction_worker_failed'))})
   if(pdf&&!bookmarks)send()

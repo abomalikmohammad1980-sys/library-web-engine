@@ -45,7 +45,12 @@ try{
    const ids=new Set()
    for(const p of map.paragraphs){if(!p||typeof p.text!=='string'||!Number.isSafeInteger(p.paragraphIndex)||p.paragraphIndex<0||ids.has(p.paragraphIndex)||!Number.isSafeInteger(p.physicalPage)||p.physicalPage<1||p.physicalPage>map.totalPages)throw Error('invalid_word_map');ids.add(p.paragraphIndex)}
    aligned=alignWordParagraphIndices(model,map)
-   if(!aligned)throw Error('word_map_source_mismatch')
+   if(!aligned){
+    const {recoverWordMatch}=await import('./word-map-proof113.mjs')
+    const recovery=recoverWordMatch(model,map,createHash('sha256').update(bytes).digest('hex'),input.signedVolume113===true)
+    if(!recovery.indices)throw Object.assign(Error('word_map_source_mismatch'),{wordProof:recovery.diagnostic})
+    aligned=recovery.indices
+   }
   }
   // Browser imports have no authoritative page map; their valid paragraph
   // anchors remain searchable without fabricating a physical page number.
@@ -114,5 +119,5 @@ try{
  if(input.extractionProfile==='khizana-textual-pdf-preparation/1'){
   const message=String(error.message??''),name=String(error.name??'Error');
   report({error:code,diagnostic:{contract:'khizana-textual-pdf-preparation-failure-diagnostic/1',phase:['pdf-document-open','pdf-logical-page-projection'].includes(error.preparationPhase)?error.preparationPhase:'pdf-runtime-or-worker',exceptionName:/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(name)?name:'Error',messageSha256:createHash('sha256').update(message).digest('hex'),messageBytes:Buffer.byteLength(message),rawMessageDisclosed:false,accepted:false}});
- }else report({error:code});
+ }else if(code==='word_map_source_mismatch'&&error.wordProof)report({error:code,wordProof:error.wordProof});else report({error:code});
 }
