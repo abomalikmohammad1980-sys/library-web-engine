@@ -24,7 +24,7 @@ async function check(name,run,mutate,expected,sourceHash=hash){
  assert.equal(error,expected,name)
  if(!expected){assert.equal(summary.ready,1);assert.deepEqual(rows.map(r=>r.text),texts);assert.deepEqual(rows.map(r=>r.pageIndex),[0,1])}
  else {assert.equal(summary.failed,1);assert(!ops.includes('complete'))}
- if(expected==='word_map_source_mismatch'&&run===current){assert.deepEqual(Object.keys(summary.wordMapDiagnostic),['sourceCount','mapCount','firstOff','sourceTextCount','mapTextCount','flags']);assert(Object.values(summary.wordMapDiagnostic).every(Number.isSafeInteger))}
+ if(expected==='word_map_source_mismatch'&&run===current){assert.deepEqual(Object.keys(summary.wordMapDiagnostic),['sourceCount','mapCount','firstOff','sourceTextCount','mapTextCount','flags','sourceAt','mapAt','mapExtra','sourceExtra','mapBlank','sourceBlank','sourceBreaks','mapControls','kind','images','table','layout']);assert(Object.values(summary.wordMapDiagnostic).every(Number.isSafeInteger))}
 
 }
 const same=()=>{},mismatch='word_map_source_mismatch'
@@ -38,4 +38,19 @@ await check('changed-word',current,m=>m.paragraphs[1].text='أول الكتاب'
 await check('duplicate-index',current,m=>m.paragraphs[1].paragraphIndex=0,'invalid_word_map')
 await check('nonmonotone',current,m=>m.paragraphs.reverse(),mismatch)
 await check('page-overflow',current,m=>m.paragraphs[0].physicalPage=3,'invalid_word_map')
+})
+
+test('complete ordered paragraph proof across layout breaks',async()=>{
+ const {recoverWordMatch}=await import('./word-map-proof113.mjs')
+ const source={paragraphs:[{text:'مطلع\nأول 123',runs:[]},{text:'',runs:[]},{text:'خاتمة',runs:[]}]}
+ const dest={nativeWordLines:{sourceSha256:hash},paragraphs:['مطلع','أول 123','','خاتمة'].map((text,i)=>({text,paragraphIndex:i+1,physicalPage:i<2?1:2}))}
+ const proof=(change,volume=false)=>{const m=structuredClone(dest);change(m);return recoverWordMatch(source,m,hash,volume)}
+ assert.deepEqual(proof(()=>{}).indices,[0,0,3])
+ for(const change of [
+  m=>m.paragraphs[1].text='أول 124',m=>m.paragraphs[1].physicalPage=2,
+  m=>m.paragraphs[2].text='حاشية',m=>m.paragraphs[1].paragraphIndex=5,
+  m=>m.paragraphs[1].text='أول123',m=>m.paragraphs[1].text='أول 123.',
+  m=>m.nativeWordLines.sourceSha256='1'.repeat(64),m=>m.paragraphs.pop()
+ ])assert.equal(proof(change).indices,undefined)
+ assert.equal(proof(()=>{},true).indices,undefined)
 })
