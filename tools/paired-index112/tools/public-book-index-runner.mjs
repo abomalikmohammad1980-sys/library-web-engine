@@ -99,7 +99,14 @@ export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now
   try{
    const profile=job.mime==='application/pdf'&&extractionProfile!==undefined?{extractionProfile}:{} 
    let source,extracted
-   if(job.volumes113){
+   // Archive jobs receive only the original checksum. Never download or unpack a container.
+   const archive81=["application/gzip","application/vnd.ms-cab-compressed","application/vnd.rar","application/x-7z-compressed","application/x-archive","application/x-arj","application/x-bzip2","application/x-compress","application/x-cpio","application/x-lz4","application/x-lzh-compressed","application/x-lzip","application/x-lzma","application/x-lzop","application/x-ms-wim","application/x-tar","application/x-xar","application/x-xz","application/zip","application/zstd"].includes(job.mime)
+   if(archive81!==(job.requiredCoverage==='metadata-only')||archive81&&job.volumes113)throw Error('source_digest_mismatch')
+   if(archive81){
+    source=await gateway({op:'source',lease})
+    if(source?.coverageMode!=='metadata-only'||!/^[a-f0-9]{64}$/.test(source.sourceSha256??''))throw Error('source_digest_mismatch')
+    extracted={coverageMode:'metadata-only',rows:[],headings:[]}
+   }else if(job.volumes113){
     source={sourceSha256:job.volumes113.parts[0].sourceSha256}
     extracted=await extractVolumes113({job,lease,gateway,extract})
    }else{
