@@ -44,6 +44,16 @@ jobs:
           node tools/public-book-index-runtime/restore.mjs
       - name: Verify shared Word gate and actual extraction worker
         run: node --test tools/word-upload-safety.test.mjs tools/public-book-word-size.test.mjs tools/reader-ordered113.test.mjs tools/public-book-index-facts113.test.mjs
+      - name: Set up isolated EPUB display tools
+        id: epub_tools
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/epub-window-env"
+          "$RUNNER_TEMP/epub-window-env/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --no-deps Pillow==13.0.0
+          "$RUNNER_TEMP/epub-window-env/bin/python" -I -c "from PIL import Image; import sys; assert sys.version_info >= (3,11)"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Extract exactly one current public book through restricted gateway
         env:
           PUBLIC_BOOK_INGESTION_ENABLED: 'true'
@@ -53,7 +63,10 @@ jobs:
           PUBLIC_BOOK_TARGET_ID: ${{ inputs.book_id }}
           PUBLIC_BOOK_TARGET_VERSION: ${{ inputs.content_version }}
           PUBLIC_BOOK_INDEX_MAX_JOBS: '1'
-        run: node tools/public-book-index-runner.mjs
+          EPUB_WINDOW_PREPARE_129: ${{ steps.epub_tools.outputs.ready }}
+        run: |
+          if [ "$EPUB_WINDOW_PREPARE_129" = true ]; then export PATH="$RUNNER_TEMP/epub-window-env/bin:$PATH"; fi
+          node tools/public-book-index-runner.mjs
       - name: Check for an outstanding companion after search indexing
         id: pair113
         if: vars.PUBLIC_READER_PAIRS_113 == 'true'

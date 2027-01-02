@@ -33,7 +33,7 @@ export function recoverWordMatch(model,map,hash,volume){
  }
  const flags=(identity?1:0)|(stable?2:0)|(unproved?4:0)|(volume?8:0)|(changed?16:0)
  if(!volume&&identity&&stable&&changed&&!unproved)return {indices:src.map((_,i)=>i)}
- const proof=boundaries(src,dst,base,!volume&&identity)
+ const proof=boundaries(src,dst,base,!volume&&identity,tocEvidence166(map,hash,!volume&&identity))
  if(proof.indices)return proof
  return {diagnostic:{sourceCount:src.length,mapCount:dst.length,firstOff,sourceTextCount,mapTextCount,flags,...proof.info}}
 }
@@ -41,7 +41,7 @@ export function recoverWordMatch(model,map,hash,volume){
 // Word may count visual line boundaries as paragraphs. Only group adjacent
 // entries on one page. No visible character, number or punctuation can be
 // inserted, removed or reordered. Index the original model paragraphs.
-function boundaries(src,dst,base,eligible){
+function boundaries(src,dst,base,eligible,attestedToc){
  const info={sourceAt:0,mapAt:0,mapExtra:0,sourceExtra:0,mapBlank:0,sourceBlank:0,sourceBreaks:0,mapControls:0,kind:0,images:0,table:0,layout:0}
  const indices=Array(src.length),left=[],right=[]
  let monotone=true
@@ -62,7 +62,7 @@ function boundaries(src,dst,base,eligible){
  const canonical=t=>norm(t).normalize('NFC')
  while(s<left.length&&d<right.length){
   const i=left[s],j=right[d],p=src[i],q=dst[j]
-  if(eq(p,q.text)){indices[i]=j;s++;d++;continue}
+  if(eq(p,q.text)||attestedToc(p,q)){indices[i]=j;s++;d++;continue}
   if(!norm(p.text)&&p.anchors?.some(a=>a.inlineFlow)){s++;continue}
   let grouped=false
   // Split at actual whitespace only, allowing a Word line break but never
@@ -101,4 +101,57 @@ function boundaries(src,dst,base,eligible){
   else last=indices[i]
  }
  return {indices,info}
+}
+
+function tocEvidence166(map,hash,eligible){
+ const native=map.nativeWordLines,capture=map.nativeWordCapture
+ if(!eligible||!/^[a-f0-9]{64}$/.test(hash)||!Number.isSafeInteger(map.totalPages)||map.totalPages<1||
+    native?.sourceSha256!==hash||capture?.sourceSha256!==hash||native.totalPages!==map.totalPages||capture.totalPages!==map.totalPages||
+    !Array.isArray(native.lines)||!Array.isArray(map.fragments))return ()=>false
+ let pieces,lines
+ const canonical=t=>norm(t).normalize('NFC')
+ const positive=s=>{const n=Number(s.replace(/[٠-٩]/gu,c=>String(c.charCodeAt(0)-1632)));return Number.isSafeInteger(n)&&n>0&&n<=map.totalPages}
+ return (p,q)=>{
+  if(typeof p.toc?.entry!=='string'||!p.toc.entry.trim()||typeof p.toc.pageNum!=='string'||!Array.isArray(p.runs)||
+    !Number.isSafeInteger(q.physicalPage)||q.physicalPage<1||q.physicalPage>map.totalPages)return false
+  const old=/\t([0-9٠-٩]+)\s*$/u.exec(p.text),current=/\s([0-9٠-٩]+)$/u.exec(canonical(q.text))
+  if(!old||!current||p.toc.pageNum!==old[1]||!positive(old[1])||!positive(current[1])||old[1]===current[1]||
+     canonical(p.text.slice(0,old.index))!==canonical(p.toc.entry))return false
+  const runs=p.runs.filter(r=>!r.hidden)
+  if(runs.at(-2)?.text!=='\t'||runs.at(-1)?.text!==old[1]||runs.map(r=>r.sourceText??r.text).join('')!==p.text)return false
+  let changed=0
+  for(const r of runs){
+   const text=r.sourceText??r.text
+   if(!/[\uF000-\uF0FF]/u.test(text))continue
+   const family=/^Khizana Native [a-f0-9]{20}$/.test(r.family??'')?r.nativeSourceFamily:r.family
+   if(family!=='AGA Arabesque'||r.nativeCsFamily&&r.nativeCsFamily!=='AGA Arabesque'||
+      text!==r.text||text.length!==1||r.nativeWordSymbolOffsets?.length!==1||
+      r.nativeWordSymbolOffsets[0]?.at!==0||r.nativeWordSymbolOffsets[0]?.length!==1)return false
+   changed++
+  }
+  if(!changed)return false
+  const story=symbolText(p)
+  if(story.length!==p.text.length||canonical(story.slice(0,old.index)+'\t'+current[1])!==canonical(q.text))return false
+  if(!pieces){
+    pieces=new Map();lines=new Map()
+    for(const f of map.fragments){
+     if(!f||!Number.isInteger(f.paragraphIndex))continue
+     pieces.set(f.paragraphIndex,pieces.has(f.paragraphIndex)?null:f)
+    }
+    for(const l of native.lines){
+     if(l?.story!=='body')continue
+     const a=lines.get(l.paragraphIndex)??[]
+     a.push(l);lines.set(l.paragraphIndex,a)
+    }
+  }
+  const f=pieces.get(q.paragraphIndex),rows=lines.get(q.paragraphIndex)
+  if(!f||f.physicalPage!==q.physicalPage||f.text!==q.text||!rows?.length)return false
+  let end=0
+  for(const l of rows){
+   if(l.physicalPage!==q.physicalPage||typeof l.sourceText!=='string'||!Number.isSafeInteger(l.startOffset)||
+      !Number.isSafeInteger(l.endOffset)||l.startOffset<end||l.endOffset<l.startOffset)return false
+   end=l.endOffset
+  }
+  return canonical(rows.map(l=>l.sourceText).join(''))===canonical(q.text)
+ }
 }
