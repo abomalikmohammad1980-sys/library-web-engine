@@ -35,7 +35,10 @@ try{
   const {wordVisiblePages113}=await import('./word-visible-pages113.mjs')
   const {extractFromDocx,alignWordParagraphIndices}=await import('../packages/ooxml-model/dist/index.js')
   if(!await safeWordUpload(new File([bytes],'source.docx')))throw Error('unsafe_word_archive')
-  const model=extractFromDocx(bytes),paragraphs=model.paragraphs
+  const claims166=[map?.nativeWordNotes,map?.nativeWordLines].filter(Boolean)
+  const sha166=claims166.length?createHash('sha256').update(bytes).digest('hex'):null
+  const verified166=input.signedVolume113!==true && map?.paragraphCount>=1000 && Array.isArray(map.paragraphs) && map.paragraphs.length===map.paragraphCount && Number.isSafeInteger(map.totalPages) && map.totalPages>0 && claims166.length>0 && claims166.every(v=>v.sourceSha256===sha166)
+  const model=verified166?(await import('./word-index166.mjs')).indexBody166(bytes):extractFromDocx(bytes),paragraphs=model.paragraphs
   // Exclusion flags describe layout, not missing searchable content. An empty
   // field/picture is not text and must not reject an otherwise searchable book.
   if(paragraphs.some(p=>p.excluded&&p.text?.trim()))throw Error('word_structure_unsupported')

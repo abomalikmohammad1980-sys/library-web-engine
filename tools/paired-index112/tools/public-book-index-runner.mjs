@@ -7,7 +7,7 @@ import {extractPublicBookBounded} from './public-book-index-executor.mjs'
 const ORIGINS=new Set(['https://khzanah.com','https://khizana-bok-acceptance-20260917.pages.dev'])
 const gatewayErrors=new Set(['source_size_bound','source_size_mismatch','word_bundle_source_mismatch','word_map_source_mismatch','not_found','method_not_allowed','invalid_operation','invalid_error','lease_expired','word_map_required','source_changed','search_staging_incomplete','ingestion_operation_failed','ingestion_input_failed','ingestion_claim_failed','ingestion_lease_failed','ingestion_source_failed','ingestion_map_failed','ingestion_validate_failed','ingestion_store_failed','ingestion_verify_failed','ingestion_search_failed','ingestion_checkpoint_failed','ingestion_activate_failed'])
 const runtimeErrors=new Set(['ingestion_not_accepted','ingestion_credentials_missing','ingestion_origin_forbidden','invalid_index_target','ingestion_run_bound_invalid','target_claim_mismatch','ingestion_response_bound','ingestion_batch_deadline','ingestion_pdf_profile_invalid'])
-const gatewayOps=new Set(['pair-check','pair-read','pair-next','pair-progress','pair-finish','claim','source','map','complete','fail','unknown'])
+const gatewayOps=new Set(['epub-window','pair-check','pair-read','pair-next','pair-progress','pair-finish','claim','source','map','complete','fail','unknown'])
 /** Final diagnostics are reconstructed from fixed tokens; arbitrary messages,
  * URLs, response bodies, exception stacks and credential values never escape. */
 export function ingestionFailureCode(error){
@@ -38,6 +38,14 @@ export function ingestionRuntimeConfig(env){
 // Retry only operations safe to repeat for the same publication and lease.
 // A lost claim or final acknowledgement must be reconciled by the queue.
 const replayable=new Set(['pair-check','pair-read','pair-progress'])
+// Only repeat reads tied to exactly one book, content version and active claim.
+const targetedRead166=input=>{
+ const target=input?.target,lease=input?.lease
+ return (input?.op==='source'||input?.op==='map')&&typeof target?.bookId==='string'&&target.bookId.length>0&&
+   target.bookId===lease?.book_id&&Number.isSafeInteger(target.contentVersion)&&target.contentVersion>0&&
+   Number.isSafeInteger(lease.generation)&&lease.generation>0&&typeof lease.lease_token==='string'&&
+   /^[A-Za-z0-9_-]{16,128}$/.test(lease.lease_token)
+}
 const transientPairFailure=(op,error)=>{
  const prefix='gateway_'+op+'_'
  const code=error?.message
@@ -61,27 +69,29 @@ export function ingestionGateway(config,fetcher=fetch,sleep=ms=>new Promise(reso
   const responseLimit=op==='pair-read'?(input.kind==='pdf'?268435456:100663296):op==='map'?WORD_MAP_MAX_BYTES_V1:op==='source'?64*1024*1024:20*1024*1024
   const reader=response.body.getReader(),chunks=[];let size=0
   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>responseLimit)throw Error('ingestion_response_bound');chunks.push(value)}}catch(error){
-   if(!replayable.has(op)||error?.message==='ingestion_response_bound')throw error
+   if(!(replayable.has(op)||targetedRead166(input))||error?.message==='ingestion_response_bound')throw error
    throw Error(`gateway_${op}_transport_failed`)
   }finally{await reader.cancel().catch(()=>{})}
   const bytes=Buffer.concat(chunks,size)
-  if(binary)return {bytes,sourceSha256:response.headers.get('X-Source-Sha256')}
+  if(binary)return {bytes,sourceSha256:response.headers.get('X-Source-Sha256'),...(op==='map'?{mapSha256:response.headers.get('X-Map-Sha256'),mapTotalPages:response.headers.get('X-Map-Total-Pages')}:{})}
   try{return JSON.parse(bytes.toString('utf8'))}catch{throw Error(`gateway_${op}_invalid_response`)}
  }
  return async(input,binary=false)=>{
   const op=input.op
-  if(!replayable.has(op))return attempt(input,binary)
+  const read=targetedRead166(input),started=Date.now()
+  if(!read&&!replayable.has(op))return attempt(input,binary)
   const frozen=structuredClone(input)
   for(let retry=0;;retry++){
    try{return await attempt(frozen,binary)}
    catch(error){
-    if(retry>=2||!transientPairFailure(op,error))throw error
+    const temporary=read&&['ingestion_operation_failed','ingestion_source_failed','ingestion_lease_failed'].some(reason=>error?.message==='gateway_'+op+'_422_'+reason)
+    if(retry>=2||(read&&Date.now()-started>=45000)||(!temporary&&!transientPairFailure(op,error)))throw error
     await sleep((error.message.includes('_429_')?5000:700)*(retry+1))
    }
   }
  }
 }
-export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now=()=>Math.floor(Date.now()/1000),extract=extractPublicBookBounded,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),target,onReady,extractionProfile,pairOptions=process.env.PUBLIC_READER_PAIRS_113==='true'?{}:null}){
+export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now=()=>Math.floor(Date.now()/1000),extract=extractPublicBookBounded,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),target,onReady,extractionProfile,buildEpubWindow129,pairOptions=process.env.PUBLIC_READER_PAIRS_113==='true'?{}:null}){
  if(extractionProfile!==undefined&&![PDF_BOOKMARK_SOURCE64_V1,PDF_TEXT_AND_BOOKMARKS_V1].includes(extractionProfile))throw Error('ingestion_pdf_profile_invalid')
  if(target!==undefined){
   if(!target||typeof target.bookId!=='string'||!target.bookId||target.bookId.length>200||!Number.isSafeInteger(target.contentVersion)||target.contentVersion<1)throw Error('invalid_index_target')
@@ -116,11 +126,36 @@ export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now
    if(job.mime==='application/vnd.openxmlformats-officedocument.wordprocessingml.document'){
     const result=await gateway({op:'map',lease},true)
     if(result.sourceSha256!==source.sourceSha256)throw Error('source_changed')
+    if(result.mapSha256&&createHash('sha256').update(result.bytes).digest('hex')!==result.mapSha256)throw Error('word_map_digest_mismatch')
     map=JSON.parse(result.bytes.toString('utf8'))
+    if(result.mapTotalPages&&map?.totalPages!==Number(result.mapTotalPages))throw Error('word_map_source_mismatch')
    }
    extracted=await extract({mime:job.mime,bytes:new Uint8Array(source.bytes),map,...profile,...(job.requiredCoverage==='pdf-native-text'?{PDF_TEXT_INDEXING:'true'}:{})})
    }
    if(extracted.reason==='ocr_required')throw Error('ocr_required')
+   // Prepare formatted EPUB pages on the current lease before activation.
+   if(typeof buildEpubWindow129==='function' && target && job.mime==='application/epub+zip' &&
+       !job.volumes113 && source.bytes?.length && extracted.coverageMode==='text-and-headings'){
+    summary.display??={staged:0,skipped:0}
+    try{
+     const seed={op:'epub-window',lease,sourceSha256:source.sourceSha256}
+     const route=await gateway(seed)
+     if(route?.bookId!==job.book_id||route.sourceSha256!==source.sourceSha256||
+        !Number.isSafeInteger(route.publicationVersion)||route.publicationVersion<1)throw Error('epub_target_changed')
+     const {manifest,pages}=await buildEpubWindow129(Object.freeze({...route,sourceFormat:'epub',chapters:extracted.rows.length}),new Uint8Array(source.bytes))
+     const m=JSON.parse(Buffer.from(manifest).toString('utf8'))
+     const hash=b=>createHash('sha256').update(b).digest('hex')
+     if(!pages.length||pages.length>9437184||m.sourceSha256!==route.sourceSha256||m.bookId!==route.bookId||
+        m.publicationVersion!==route.publicationVersion||m.totalPages!==extracted.rows.length||
+        m.packSha256!==hash(pages)||m.packBytes!==pages.length)throw Error('epub_pack_invalid')
+     const request={...seed,manifest:m,data:Buffer.from(pages).toString('base64')}
+     if(Buffer.byteLength(JSON.stringify({...request,target}))>16777216)throw Error('epub_request_bound')
+     const receipt=await gateway(request)
+     if(receipt?.ok!==true||receipt.sourceSha256!==route.sourceSha256||receipt.publicationVersion!==route.publicationVersion||
+        receipt.packSha256!==m.packSha256||receipt.manifestSha256!==hash(JSON.stringify(m)))throw Error('epub_staging_incomplete')
+     summary.display.staged++
+    }catch{summary.display.skipped++}
+   }
    let result,stages=0,completeRetries=0
    do{
     if(now()>=deadline||stages++>=250)throw Error('ingestion_batch_deadline')
@@ -163,6 +198,6 @@ export async function drainPublicBookIndex({gateway,maxJobs=5,maxSeconds=240,now
 }
 export const ingestionExitCode=result=>result.failed>0||result.pairs?.retry||result.pairs?.more?2:0
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- Promise.resolve().then(()=>{const config=ingestionRuntimeConfig(process.env);return drainPublicBookIndex({gateway:ingestionGateway(config),target:config.target,extractionProfile:config.extractionProfile,maxJobs:process.env.PUBLIC_BOOK_INDEX_MAX_JOBS===undefined?5:Number(process.env.PUBLIC_BOOK_INDEX_MAX_JOBS)})}).then(result=>{console.log(JSON.stringify(result));process.exitCode=ingestionExitCode(result)}).catch(error=>{console.error(JSON.stringify({error:'ingestion_run_failed',code:ingestionFailureCode(error)}));process.exitCode=1})
+ Promise.resolve().then(()=>{const config=ingestionRuntimeConfig(process.env);return drainPublicBookIndex({gateway:ingestionGateway(config),target:config.target,extractionProfile:config.extractionProfile,buildEpubWindow129:process.env.EPUB_WINDOW_PREPARE_129==='true'?async(route,bytes)=>(await import('./image-conversion129/lease-producer129.mjs')).buildEpubWindow129(route,bytes):undefined,maxJobs:process.env.PUBLIC_BOOK_INDEX_MAX_JOBS===undefined?5:Number(process.env.PUBLIC_BOOK_INDEX_MAX_JOBS)})}).then(result=>{console.log(JSON.stringify(result));process.exitCode=ingestionExitCode(result)}).catch(error=>{console.error(JSON.stringify({error:'ingestion_run_failed',code:ingestionFailureCode(error)}));process.exitCode=1})
 }
 
